@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function membershipPath(teamId) {
+      return /databases/$(database)/documents/users/$(request.auth.uid)/memberships/$(teamId);
+    }
+
+    function hasMembership(teamId) {
+      return signedIn() && exists(membershipPath(teamId));
+    }
+
+    function membership(teamId) {
+      return get(membershipPath(teamId)).data;
+    }
+
+    function isActive(teamId) {
+      return hasMembership(teamId) && membership(teamId).status == 'active';
+    }
+
+    function isGerente(teamId) {
+      return isActive(teamId) && membership(teamId).role == 'gerente';
+    }
+
+    function canEditContent(teamId) {
+      return isActive(teamId)
+        && (membership(teamId).role == 'gerente'
+          || membership(teamId).role == 'tecnico');
+    }
+
+    function ownsTeam(teamId) {
+      return signedIn()
+        && get(/databases/$(database)/documents/teams/$(teamId)).data.ownerId == request.auth.uid;
+    }
+
+    function isAssignableRole(role) {
+      return role == 'tecnico' || role == 'jogador' || role == 'membro';
+    }
+
+    match /usernames/{username} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.keys().hasOnly(['uid', 'email']);
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == userId;
+
+      match /memberships/{teamId} {
+        allow read: if signedIn() && (request.auth.uid == userId || isGerente(teamId));
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && (
+            (isAssignableRole(request.resource.data.role)
+              && request.resource.data.status == 'pending')
+            || (request.resource.data.role == 'gerente'
+              && request.resource.data.status == 'active'
+              && ownsTeam(teamId))
+          );
+        allow update, delete: if isGerente(teamId);
+      }
+    }
+
+    match /inviteCodes/{code} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /teams/{teamId} {
+      allow read: if hasMembership(teamId) || (signedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if isGerente(teamId);
+
+      match /members/{memberId} {
+        allow read: if signedIn() && (request.auth.uid == memberId || isActive(teamId));
+        allow create: if signedIn()
+          && request.auth.uid == memberId
+          && (
+            (isAssignableRole(request.resource.data.role)
+              && request.resource.data.status == 'pending')
+            || (request.resource.data.role == 'gerente'
+              && request.resource.data.status == 'active'
+              && ownsTeam(teamId))
+          );
+        allow update, delete: if isGerente(teamId);
+      }
+
+      match /playbooks/{playbookId} {
+        allow read: if isActive(teamId);
+        allow create, update, delete: if canEditContent(teamId);
+
+        match /plays/{playId} {
+          allow read: if isActive(teamId);
+          allow create, update, delete: if canEditContent(teamId);
+        }
+      }
+
+      match /championships/{championshipId} {
+        allow read: if isActive(teamId);
+        allow create, update, delete: if canEditContent(teamId);
+
+        match /games/{gameId} {
+          allow read: if isActive(teamId);
+          allow create, update, delete: if canEditContent(teamId);
+
+          match /events/{eventId} {
+            allow read: if isActive(teamId);
+            allow create, update, delete: if canEditContent(teamId);
+          }
+        }
+      }
+    }
+  }
+}
