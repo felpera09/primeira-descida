@@ -155,13 +155,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _error = null;
     });
     try {
-      await AppStoreScope.of(context).register(
+      final email = _email.text.trim();
+      final emailSent = await AppStoreScope.of(context).register(
         name: _name.text,
         username: _username.text,
         email: _email.text,
         password: _password.text,
       );
-      if (mounted) context.go('/teams');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(
+            emailSent
+                ? 'Conta criada! Enviamos um e-mail de confirmação para $email. Confira também a caixa de spam.'
+                : 'Conta criada! Não foi possível enviar o e-mail de confirmação agora.',
+          ),
+        ),
+      );
+      context.go('/teams');
     } on AuthException catch (error) {
       setState(() => _error = error.message);
     } finally {
