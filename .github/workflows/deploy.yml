@@ -58,4 +58,12 @@ jobs:
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
 
       - name: Deploy (Hosting + Firestore rules)
-        run: firebase deploy --only firestore:rules,hosting --project "$FIREBASE_PROJECT" --non-interactive
+        run: |
+          set +e
+          firebase deploy --only firestore:rules,hosting --project "$FIREBASE_PROJECT" --non-interactive 2>&1 | tee deploy.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            msg=$(grep -iE 'error|permission|denied|403|401|enable|disabled' deploy.log | head -n 8 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Firebase deploy falhou::${msg}"
+          fi
+          exit "$status"
