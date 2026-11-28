@@ -83,7 +83,9 @@ class AppStore extends ChangeNotifier {
     });
   }
 
-  Future<void> register({
+  /// Cria a conta e envia o e-mail de confirmação.
+  /// Retorna `true` se o e-mail de confirmação foi enviado.
+  Future<bool> register({
     required String name,
     required String email,
     required String username,
@@ -136,8 +138,17 @@ class AppStore extends ChangeNotifier {
         await created.delete();
         throw const AuthException('Este nome de usuário já está em uso.');
       }
+      var emailSent = false;
+      try {
+        await _auth.setLanguageCode('pt-BR');
+        await created.sendEmailVerification();
+        emailSent = true;
+      } catch (_) {
+        // A conta já foi criada; o envio do e-mail é best-effort.
+      }
       await _hydrate(created);
       notifyListeners();
+      return emailSent;
     } on FirebaseAuthException catch (error) {
       await user?.delete();
       throw AuthException(_authMessage(error));

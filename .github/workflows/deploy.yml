@@ -1,0 +1,69 @@
+name: Deploy
+
+# Branch dev  -> build de desenvolvimento -> projeto primeira-descida
+# Branch main -> build de produção        -> projeto primeira-descida-prod
+
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy (${{ github.ref_name == 'main' && 'produção' || 'desenvolvimento' }})
+    runs-on: ubuntu-latest
+    # O ambiente "production" pode ter aprovação manual (Settings > Environments).
+    environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    env:
+      APP_ENV: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+      FIREBASE_PROJECT: ${{ github.ref_name == 'main' && 'primeira-descida-prod' || 'primeira-descida' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.7
+          channel: stable
+          cache: true
+
+      - name: Dependências
+        run: flutter pub get
+
+      - name: Análise estática
+        run: flutter analyze lib --no-fatal-infos
+
+      - name: Build web (${{ env.APP_ENV }})
+        run: flutter build web --release --dart-define=APP_ENV=${{ env.APP_ENV }}
+
+      - name: Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Credenciais do Firebase
+        env:
+          SA_DEV: ${{ secrets.FIREBASE_SA_DEV }}
+          SA_PROD: ${{ secrets.FIREBASE_SA_PROD }}
+        run: |
+          if [ "$APP_ENV" = "prod" ]; then SA="$SA_PROD"; else SA="$SA_DEV"; fi
+          if [ -z "$SA" ]; then
+            echo "::error::Secret da service account não configurado para $APP_ENV."
+            exit 1
+          fi
+          printf '%s' "$SA" > "$RUNNER_TEMP/firebase-sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
+
+      - name: Deploy (Hosting + Firestore rules)
+        run: |
+          set +e
+          firebase deploy --only firestore:rules,hosting --project "$FIREBASE_PROJECT" --non-interactive 2>&1 | tee deploy.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            msg=$(grep -iE 'error|permission|denied|403|401|enable|disabled' deploy.log | head -n 8 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Firebase deploy falhou::${msg}"
+          fi
+          exit "$status"

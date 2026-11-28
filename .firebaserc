@@ -1,5 +1,7 @@
 {
   "projects": {
-    "default": "primeira-descida"
+    "default": "primeira-descida",
+    "dev": "primeira-descida",
+    "prod": "primeira-descida-prod"
   }
 }
